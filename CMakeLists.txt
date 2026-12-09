@@ -197,7 +197,7 @@ if (${PROBLEM} MATCHES "dyn_grmhd/elliptica/*")
   endif()
 endif()
 
-if (${PROBLEM} MATCHES "dyn_grmhd/rns/*")
+if (${PROBLEM} MATCHES "dyn_grmhd/rns/*" OR ${PROBLEM} STREQUAL "aic")
   # Support for RNS library for rotating neutron stars. See
   # https://github.com/computationalrelativity/RNSC
   target_include_directories(athena PRIVATE

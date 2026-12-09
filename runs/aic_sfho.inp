@@ -1,0 +1,423 @@
+# =============================================================================
+# AthenaK input file for Accretion-Induced Collapse (AIC)
+# Layout modeled on 048_zap.collapsar_dev_magnetized_fresh.inp
+# Compile with: -D PROBLEM=aic
+# =============================================================================
+<comment>
+problem = Accretion-Induced Collapse (AIC) with RNS ID, SFHo CompOSE, M1 WeakRates
+# =============================================================================
+
+# =============================================================================
+<job>
+# =============================================================================
+basename = aic_sfho
+
+# =============================================================================
+<mesh>
+# =============================================================================
+nghost = 4
+nx1    = 32
+x1min  = -2048
+x1max  = 2048
+ix1_bc = outflow
+ox1_bc = outflow
+
+nx2    = 32
+x2min  = -2048
+x2max  = 2048
+ix2_bc = outflow
+ox2_bc = outflow
+
+nx3    = 32
+x3min  = -2048
+x3max  = 2048
+ix3_bc = outflow
+ox3_bc = outflow
+
+# =============================================================================
+<meshblock>
+# =============================================================================
+nx1  = 16
+nx2  = 16
+nx3  = 16
+
+# =============================================================================
+<mesh_refinement>
+# =============================================================================
+refinement          = adaptive # string [valid: none, adaptive, static]
+num_levels          = 12       # int -- includes root; 11 additional levels
+ncycle_check        = 1        # cycles between AMR refinement checks
+refinement_interval = 1        # min cycles between refinements of same block
+# prolong_primitives = false
+
+max_nmb_per_rank = 1100
+
+# =============================================================================
+<amr_criterion0>
+# =============================================================================
+method = user
+
+# =============================================================================
+# Static nested refinement boxes (from GRA++ <refinement1..5>)
+# =============================================================================
+<refined_region1>
+level = 1
+x1min = -1024
+x1max = 1024
+x2min = -1024
+x2max = 1024
+x3min = -1024
+x3max = 1024
+
+<refined_region2>
+level = 2
+x1min = -512
+x1max = 512
+x2min = -512
+x2max = 512
+x3min = -512
+x3max = 512
+
+<refined_region3>
+level = 3
+x1min = -256
+x1max = 256
+x2min = -256
+x2max = 256
+x3min = -256
+x3max = 256
+
+<refined_region4>
+level = 4
+x1min = -128
+x1max = 128
+x2min = -128
+x2max = 128
+x3min = -128
+x3max = 128
+
+<refined_region5>
+level = 5
+x1min = -64
+x1max = 64
+x2min = -64
+x2max = 64
+x3min = -64
+x3max = 64
+
+# =============================================================================
+<time>
+# =============================================================================
+evolution  = dynamic
+integrator = rk3
+cfl_number = 0.25
+
+nlim       = -1
+tlim       = 500000
+
+ndiag      = 1
+
+# =============================================================================
+<coord>
+# =============================================================================
+excise = false
+a      = 0.0
+
+# =============================================================================
+<mhd>
+# =============================================================================
+
+# --- EOS policy (DynGRMHD path: dyn_eos) -------------------------------------
+dyn_eos     = compose
+eos         = ideal    # required by MHD init; dyn_grmhd uses dyn_eos instead
+dyn_error   = reset_floor
+
+# --- Compatibility EOS parameter (required also with dyn_eos=compose) --------
+gamma       = 1.666666667
+
+# --- CompOSE tabulated EOS parameters (dyn_eos=compose) ----------------------
+use_NQT     = false
+units       = geometric_solar
+table       = /Users/anuraag/Desktop/projects/ongoing/AIC_GPU/runs/SFHo_t0.1mev.athtab
+
+# --- Riemann solver & FOFC ---------------------------------------------------
+rsolver          = llf      # or hlle
+fofc_method      = llf
+fofc             = true
+enforce_maximum  = false
+dmp_M            = 1.2
+scalar_pplimiter = true
+
+# --- Spatial reconstruction --------------------------------------------------
+reconstruct = wenoz
+
+# --- Numerical parameters ----------------------------------------------------
+fixed       = false
+
+# --- Floors & C2P control (DynGRMHD path, code units) ------------------------
+dfloor      = 3.0e-15
+tfloor      = 0.1
+dthreshold  = 1.0
+c2p_tol     = 1.0e-12
+c2p_iter    = 45
+gamma_max   = 50.0
+
+# --- Passive scalars (DynGRMHD path) -----------------------------------------
+nscalars      = 1
+s0_atmosphere = 0.5
+
+# =============================================================================
+<adm>
+# =============================================================================
+
+# =============================================================================
+<z4c>
+# =============================================================================
+
+# --- Gauge conditions (moving puncture: 1+log + Gamma-driver) ----------------
+lapse_harmonicf   = 1.0
+lapse_harmonic    = 0.0
+lapse_oplog       = 2.0
+lapse_advect      = 1.0
+
+# --- Shift (Gamma-driver) ----------------------------------------------------
+shift_Gamma       = 0.75
+shift_advect      = 1.0
+shift_alpha2Gamma = 0.0
+shift_H           = 0.0
+shift_eta         = 0.3
+
+# --- Z4c evolution -----------------------------------------------------------
+use_z4c           = true
+diss              = 0.5
+damp_kappa1       = 0.02
+damp_kappa2       = 0.0
+
+# --- Floors ------------------------------------------------------------------
+chi_div_floor     = 1.0e-5
+excise_chi        = 0.0625
+
+# --- Ghost zone extrapolation & BCs ------------------------------------------
+extrap_order      = 2
+user_Sbc          = true     # Sommerfeld BCs at outer boundary
+
+# --- Compact object trackers (central star tracking) -------------------------
+# co_0_type          = NS
+# co_0_x             = 0.0
+# co_0_y             = 0.0
+# co_0_z             = 0.0
+# co_0_reflevel      = 3
+# co_0_radius        = 750.0
+# co_0_out_every     = 1
+# filename           = "co_"
+# tracker_mode       = ode
+
+# =============================================================================
+<radiation_m1>
+# =============================================================================
+# --- Source terms ------------------------------------------------------------
+gr_sources      = true
+matter_sources  = true
+backreact       = true
+backreact_tmunu = true
+
+# --- Closure -----------------------------------------------------------------
+closure_fun     = minerbo
+closure_solver  = newton
+closure_epsilon = 1.0e-12
+closure_maxiter = 64
+theta_limiter   = true
+
+# --- Source solver -----------------------------------------------------------
+src_update          = implicit
+source_epsabs       = 1.0e-13
+source_epsrel       = 1.0e-6
+source_maxiter      = 64
+source_limiter      = 0.75
+source_Ye_min       = 0.01
+source_Ye_max       = 0.6
+source_thick_limit  = -1.0
+
+# --- Opacities ---------------------------------------------------------------
+opacity_type    = weakrates
+
+# --- Floors & numerical ------------------------------------------------------
+rad_N_floor     = 1.0e-50
+
+# =============================================================================
+<weakrates>
+# =============================================================================
+rho_min_cgs             = 100000000.3853601
+temp_min_mev            = 0.1
+opacity_corr_fac_max    = 1.75
+use_partial_equilibrium = true
+peq_w_floor             = 1.0e-3
+peq_dlnT_tol            = 1.0e-4
+peq_dYe_tol             = 1.0e-4
+
+# =============================================================================
+<problem>
+# =============================================================================
+# Requires a binary built with -D PROBLEM=aic
+filename                = /Users/anuraag/Desktop/projects/ongoing/AIC_GPU/runs/rns_aic.par
+
+initial_Ye              = 0.5
+rho_cut                 = 1.61910042254e-15  # 1.0e3 CGS in code units (6.176269e17)
+id_floor_primitives     = true
+
+# Optional PiecewisePolytrope ColdEOS for P_ID -> rho_ID inversion (MKS units)
+# pwp_poly_rmd          = ...
+# pwp_density_pieces_0  = ...
+# pwp_gamma_pieces_0    = ...
+# pwp_density_pieces_1  = ...
+# pwp_gamma_pieces_1    = ...
+
+# --- Magnetic Fields ("rns", "dipole", or "none") ----------------------------
+bfield_type             = rns
+pcut                    = 0.04
+magindex                = 0
+b_amp                   = 1.0e12
+
+# --- Deleptonization ---------------------------------------------------------
+deleptonization_method  = Liebendoerfer
+update_conserved        = false
+update_entropy          = true
+E_nu_avg                = 10.0
+rho_trap                = 2.0e12             # CGS density
+use_ye_of_rho_table     = true
+Ye_rho_table            = /Users/anuraag/Desktop/projects/ongoing/AIC_GPU/runs/ye_of_rho_luis.dat
+smooth_ye_of_rho        = false
+
+# --- AMR ---------------------------------------------------------------------
+refinement_method       = MaxMassInCell
+delta_max_m             = 5.0e-5
+
+# --- Core Bounce Detection & M1 Activation -----------------------------------
+detect_bounce                  = true
+bounce_detection_method        = maximum
+bdm_rho_max                    = 3.5e14      # CGS density trigger
+inject_equilibrium             = false
+recoupling_approach            = false
+equilibriate_post_bounce       = true
+conservative_bounce_projection = true
+projection_tolerance           = 1.0e-8
+projection_maxiter             = 50
+stop_at_bounce                 = false
+eql_rho_min_cgs                = 1.0e11
+eql_t_min_mev                  = 0.1
+user_hist                      = true
+
+# =============================================================================
+<output1>
+# =============================================================================
+file_type   = hst
+dt          = 5
+data_format = %20.15e
+
+# =============================================================================
+<output2>
+# =============================================================================
+file_type   = rst
+dt          = 80
+
+# =============================================================================
+# --- 2D Slices at z = 0 (Equatorial Plane: x-y) ---
+# =============================================================================
+<output3>
+file_type   = bin
+variable    = mhd_w
+dt          = 50
+slice_x3    = 0.0
+ghost_zones = false
+id          = out03
+
+<output4>
+file_type   = bin
+variable    = mhd_t
+dt          = 50
+slice_x3    = 0.0
+ghost_zones = false
+id          = out04
+
+<output5>
+file_type   = bin
+variable    = mhd_bcc
+dt          = 50
+slice_x3    = 0.0
+ghost_zones = false
+id          = out05
+
+<output6>
+file_type   = bin
+variable    = z4c
+dt          = 50
+slice_x3    = 0.0
+ghost_zones = false
+id          = out06
+
+<output7>
+file_type   = bin
+variable    = rad_m1_E
+dt          = 50
+slice_x3    = 0.0
+ghost_zones = false
+id          = out07
+
+<output8>
+file_type   = bin
+variable    = rad_m1_F
+dt          = 50
+slice_x3    = 0.0
+ghost_zones = false
+id          = out08
+
+# =============================================================================
+# --- 2D Slices at y = 0 (Meridional Plane: x-z) ---
+# =============================================================================
+<output9>
+file_type   = bin
+variable    = mhd_w
+dt          = 50
+slice_x2    = 0.0
+ghost_zones = false
+id          = out09
+
+<output10>
+file_type   = bin
+variable    = mhd_t
+dt          = 50
+slice_x2    = 0.0
+ghost_zones = false
+id          = out10
+
+<output11>
+file_type   = bin
+variable    = mhd_bcc
+dt          = 50
+slice_x2    = 0.0
+ghost_zones = false
+id          = out11
+
+<output12>
+file_type   = bin
+variable    = z4c
+dt          = 50
+slice_x2    = 0.0
+ghost_zones = false
+id          = out12
+
+<output13>
+file_type   = bin
+variable    = rad_m1_E
+dt          = 50
+slice_x2    = 0.0
+ghost_zones = false
+id          = out13
+
+<output14>
+file_type   = bin
+variable    = rad_m1_F
+dt          = 50
+slice_x2    = 0.0
+ghost_zones = false
+id          = out14
