@@ -644,15 +644,19 @@ static void SetAIC_RNS_IC(
   host_adm.vK_dd.InitWithShallowSlice(
       host_u_adm, adm::ADM::I_ADM_KXX, adm::ADM::I_ADM_KZZ);
 
-  // Host mirror for tabulated Ye(rho) if enabled
-  Kokkos::View<Real *>::HostMirror h_rho_tbl;
-  Kokkos::View<Real *>::HostMirror h_ye_tbl;
-  if (delept_use_table && delept_ye_table.siz > 0) {
-    h_rho_tbl = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
-                                                    delept_ye_table.d_rho);
-    h_ye_tbl  = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
-                                                    delept_ye_table.d_ye);
-  }
+  // Local copies of deleptonization parameters for device capture
+  const bool use_table = delept_use_table;
+  auto d_rho_tbl = delept_ye_table.d_rho;
+  auto d_ye_tbl  = delept_ye_table.d_ye;
+  const int tbl_siz = delept_ye_table.siz;
+  const Real log10_r1 = delept_log10_rho1;
+  const Real log10_r2 = delept_log10_rho2;
+  const Real Ye2 = delept_Ye_2;
+  const Real Yec = delept_Ye_c;
+  const Real YeH = delept_Ye_H;
+  const bool smooth_ye = delept_smooth_ye;
+  const Real delta_lrho = delept_delta_log10_rho;
+  const auto eos_policy = pmbp->pdyngr->eos_policy;
 
   int nvars_ = pmbp->pmhd->nmhd;
   int nscal_ = pmbp->pmhd->nscalars;
@@ -723,58 +727,12 @@ static void SetAIC_RNS_IC(
           host_adm.vK_dd(m, 1, 2, k, j, i) = Kyz[flat_ix];
           host_adm.vK_dd(m, 2, 2, k, j, i) = Kzz[flat_ix];
 
-          // Fluid primitives
-          if (std::isfinite(rho[flat_ix]) && std::isfinite(pres[flat_ix]) &&
-              rho[flat_ix] > rho_min && pres[flat_ix] > 0.0) {
-            const Real P_ID = pres[flat_ix];
-            constexpr Real mb_rnsc = 931.191715903434;
-            Real rho_ID = rho[flat_ix];
-            if (has_cold_eos) {
-              rho_ID = ceos.GetDensityFromColdPressure(P_ID);
-            } else if (pmbp->pdyngr->eos_policy == DynGRMHD_EOS::eos_compose ||
-                       pmbp->pdyngr->eos_policy == DynGRMHD_EOS::eos_hybrid) {
-              rho_ID *= mb / mb_rnsc;  // adjust for RNSC baryon mass
-            }
-
-            if (rho_cut > 0.0 && rho_ID < rho_cut) {
-              rho_ID = rho_min;
-            }
-
-            const Real n_b = rho_ID / mb;
-            Real Y_old[MAX_SPECIES] = {0.0};
-            Y_old[IYE] = initial_Ye;
-            const Real T = eos.GetTemperatureFromP(n_b, P_ID, Y_old);
-
-            Real Ye_new = Ye_of_rho_aic(
-                rho_ID * rho_code_to_cgs,
-                delept_use_table, h_rho_tbl, h_ye_tbl, delept_ye_table.siz,
-                delept_log10_rho1, delept_log10_rho2,
-                delept_Ye_2, delept_Ye_c, delept_Ye_H,
-                delept_smooth_ye, delept_delta_log10_rho);
-
-            Real Y_new[MAX_SPECIES] = {0.0};
-            Y_new[IYE] = Ye_new;
-            const Real P_new = eos.GetPressure(n_b, T, Y_new);
-
-            host_w0(m, IDN, k, j, i) = rho_ID;
-            host_w0(m, IPR, k, j, i) = P_new;
-            host_w0(m, IVX, k, j, i) = ux[flat_ix];
-            host_w0(m, IVY, k, j, i) = uy[flat_ix];
-            host_w0(m, IVZ, k, j, i) = uz[flat_ix];
-            if (nscal_ >= 1) host_w0(m, nvars_, k, j, i) = Ye_new;
-          } else {
-            Real Y_atm[MAX_SPECIES] = {0.0};
-            Y_atm[IYE] = initial_Ye;
-            const Real n_b_atm = rho_min / mb;
-            const Real P_atm = eos.GetPressure(n_b_atm, tfloor, Y_atm);
-
-            host_w0(m, IDN, k, j, i) = rho_min;
-            host_w0(m, IPR, k, j, i) = P_atm;
-            host_w0(m, IVX, k, j, i) = 0.0;
-            host_w0(m, IVY, k, j, i) = 0.0;
-            host_w0(m, IVZ, k, j, i) = 0.0;
-            if (nscal_ >= 1) host_w0(m, nvars_, k, j, i) = initial_Ye;
-          }
+          // Stage raw RNS fluid data in host_w0; EOS lookups run on device below
+          host_w0(m, IDN, k, j, i) = rho[flat_ix];
+          host_w0(m, IPR, k, j, i) = pres[flat_ix];
+          host_w0(m, IVX, k, j, i) = ux[flat_ix];
+          host_w0(m, IVY, k, j, i) = uy[flat_ix];
+          host_w0(m, IVZ, k, j, i) = uz[flat_ix];
         }
       }
     }
@@ -785,6 +743,61 @@ static void SetAIC_RNS_IC(
   if (pmbp->pz4c != nullptr) {
     Kokkos::deep_copy(pmbp->pz4c->u0, host_u_z4c);
   }
+
+  // Convert RNS primitives + deleptonization on device (EOS tables live on device)
+  par_for("aic_rns_eos_init", DevExeSpace(), 0, nmb - 1, 0, n3 - 1, 0, n2 - 1, 0, n1 - 1,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    const Real rho_raw = w0(m, IDN, k, j, i);
+    const Real pres_raw = w0(m, IPR, k, j, i);
+    if (isfinite(rho_raw) && isfinite(pres_raw) &&
+        rho_raw > rho_min && pres_raw > 0.0) {
+      const Real P_ID = pres_raw;
+      constexpr Real mb_rnsc = 931.191715903434;
+      Real rho_ID = rho_raw;
+      if (has_cold_eos) {
+        rho_ID = ceos.GetDensityFromColdPressure(P_ID);
+      } else if (eos_policy == DynGRMHD_EOS::eos_compose ||
+                 eos_policy == DynGRMHD_EOS::eos_hybrid) {
+        rho_ID *= mb / mb_rnsc;  // adjust for RNSC baryon mass
+      }
+
+      if (rho_cut > 0.0 && rho_ID < rho_cut) {
+        rho_ID = rho_min;
+      }
+
+      const Real n_b = rho_ID / mb;
+      Real Y_old[MAX_SPECIES] = {0.0};
+      Y_old[IYE] = initial_Ye;
+      const Real T = eos.GetTemperatureFromP(n_b, P_ID, Y_old);
+
+      Real Ye_new = Ye_of_rho_aic(
+          rho_ID * rho_code_to_cgs,
+          use_table, d_rho_tbl, d_ye_tbl, tbl_siz,
+          log10_r1, log10_r2, Ye2, Yec, YeH,
+          smooth_ye, delta_lrho);
+
+      Real Y_new[MAX_SPECIES] = {0.0};
+      Y_new[IYE] = Ye_new;
+      const Real P_new = eos.GetPressure(n_b, T, Y_new);
+
+      w0(m, IDN, k, j, i) = rho_ID;
+      w0(m, IPR, k, j, i) = P_new;
+      if (nscal_ >= 1) w0(m, nvars_, k, j, i) = Ye_new;
+    } else {
+      Real Y_atm[MAX_SPECIES] = {0.0};
+      Y_atm[IYE] = initial_Ye;
+      const Real n_b_atm = rho_min / mb;
+      const Real P_atm = eos.GetPressure(n_b_atm, tfloor, Y_atm);
+
+      w0(m, IDN, k, j, i) = rho_min;
+      w0(m, IPR, k, j, i) = P_atm;
+      w0(m, IVX, k, j, i) = 0.0;
+      w0(m, IVY, k, j, i) = 0.0;
+      w0(m, IVZ, k, j, i) = 0.0;
+      if (nscal_ >= 1) w0(m, nvars_, k, j, i) = initial_Ye;
+    }
+  });
+  Kokkos::fence();
 }
 
 //----------------------------------------------------------------------------------------
